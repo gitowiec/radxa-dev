@@ -1,0 +1,85 @@
+**跑通了。** Smiling 😄 检测到了，No Face 也能区分，整个链路完全通了。
+
+4 FPS 对于这个配置是正常的——1080p 解码 + MediaPipe FaceMesh 在 A72 纯 CPU 上，后面可以优化，但现在主干功能没问题。
+
+---
+
+## 这次踩坑的完整经过，帮你理顺写进毕设
+
+### 问题本质
+
+Radxa Cubie A7Z 用的是全志 A733 芯片，它的摄像头驱动架构和普通 USB 摄像头或树莓派**根本不是一回事**：
+
+```
+IMX415传感器
+    ↓ MIPI CSI
+全志 VIN（Video Input）驱动
+    ↓
+全志 ISP硬件（Image Signal Processor）
+    ↓  ← 必须由 libAWIspApi.so 这个闭源库来控制
+/dev/video1（输出处理后的 NV12 图像）
+```
+
+这个 ISP 是**闭源的、芯片专有的**。任何标准工具（标准 OpenCV、标准 GStreamer v4l2src）在没有这个库的情况下，调用 `/dev/video1` 都只能拿到一个"空壳"——设备存在，格式列表也有，但一读数据就报 `Invalid argument`。
+
+---
+
+### 排错路径与每步的关键发现
+
+**第一阶段：确认硬件没问题**
+
+`dmesg | grep imx415` 打印出 `imx415_mipi` 模块已加载，说明传感器和排线都是好的，问题在软件层。
+
+**第二阶段：定位到缺失的闭源库**
+
+```
+Failed to load plugin 'libgstvideo4linux2.so': libAWIspApi.so: cannot open shared object file
+```
+
+这行报错是关键转折点。它说明全志魔改的 GStreamer v4l2src 插件，在运行时**动态依赖** `libAWIspApi.so`，而这个库没有预装。
+
+**第三阶段：安装正确的 ISP 库**
+
+通过 `apt-file search libAWIspApi.so` 找到包名，安装 `libawispapi-isp-602-arm64`（对应 A733 的 ISP 602 硬核），清除 GStreamer 插件缓存 `~/.cache/gstreamer-1.0/`，底层管道打通。
+
+验证命令：
+```bash
+gst-launch-1.0 v4l2src device=/dev/video1 en-awisp=1 en-largemode=1 ! \
+  video/x-raw,format=NV12,width=1920,height=1080,framerate=30/1 ! fakesink
+```
+`IPCORE: ISP602` 出现，流持续运行，硬件层完全确认。
+
+**第四阶段：Python 调用的坑**
+
+`gst-launch` 通了，但 Python `cv2.VideoCapture` 失败。原因是 venv 里 `uv pip install opencv-python` 装的是 PyPI 编译的通用版 OpenCV，它**内置了自己的 GStreamer 运行时**，看不到系统里 Radxa 魔改的插件。
+
+解决：卸掉 venv 里的 PyPI 版 OpenCV，让 Python 回退使用 `apt` 装的系统版（`python3-opencv 4.5.1`，这个版本是 Radxa/全志针对板子编译的，链接了正确的 GStreamer）。
+
+同时需要把 venv 里 NumPy 从 2.0.2 降到 `<2`，因为系统 OpenCV 是用 NumPy 1.x ABI 编译的。
+
+**最终可用的 pipeline：**
+```python
+pipeline = (
+    "v4l2src device=/dev/video1 en-awisp=1 en-largemode=1 ! "
+    "video/x-raw,format=NV12,width=1920,height=1080,framerate=30/1 ! "
+    "videoconvert ! video/x-raw,format=BGR ! "
+    "appsink drop=true sync=false"
+)
+cap = cv2.VideoCapture(pipeline, cv2.CAP_GSTREAMER)
+```
+
+---
+
+### 核心教训（适合写进论文"问题与解决"章节）
+
+1. **ARM 嵌入式板的摄像头驱动不能用通用方法调试。** 必须先从 `dmesg` 确认驱动加载，再用 `gst-inspect-1.0` 确认插件链完整，最后才用 Python 调用。
+
+2. **PyPI 上的 opencv-python 在嵌入式场景是陷阱。** 它带的是通用 GStreamer，不包含厂商定制插件。嵌入式板应优先使用发行版提供的、厂商编译的 OpenCV 包。
+
+3. **全志 ISP 是闭源的，必须安装对应芯片版本的 `libAWIspApi.so`。** ISP601 和 ISP602 对应不同的 IP 核版本，装错版本同样无法工作。
+
+4. **GStreamer 有插件黑名单缓存机制。** 库修复后必须删除 `~/.cache/gstreamer-1.0/` 才能生效。
+
+---
+
+下一步你想做什么——优化帧率，还是接串口给 STM32 发指令？

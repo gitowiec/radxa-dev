@@ -6,22 +6,22 @@
 
 typedef struct Awnn_Context Awnn_Context_t;
 
-// 初始化，每个应用进程只需调用1次，输入参数为预留heap内存大小
+// Initialize the NPU runtime — call once per process
 void awnn_init();
-// 反初始化，应用进程退出时或不使用NPU时调用
+// Deinitialize the NPU runtime — call on exit or when NPU is no longer needed
 void awnn_uninit();
-// 通过nbg文件创建网络模型，返回Awnn_Context_t指针
+// Load a network from an .nb file and return an Awnn_Context_t handle
 Awnn_Context_t *awnn_create(const char *nbg);
-// 销毁Awnn_Context_t指定的网络
+// Destroy the network and free all resources associated with the context
 void awnn_destroy(Awnn_Context_t *context);
-// 设置输入buffer
+// Copy user input data into the NPU input buffers
 void awnn_set_input_buffers(Awnn_Context_t *context, void **input_buffers);
-// 获取输出buffer
+// Return the array of dequantized fp32 output buffers
 float **awnn_get_output_buffers(Awnn_Context_t *context);
 void *awnn_get_output_buffer(Awnn_Context_t *info, int i);
-// 运行Awnn_Context_t指定网络
+// Run inference on the loaded network
 void awnn_run(Awnn_Context_t *context);
-// dump出网络的tensor
+// Dump raw input and output tensors to text files at the given path prefix
 void awnn_dump_io(Awnn_Context_t *context, const char *path);
 
 #ifdef __cplusplus

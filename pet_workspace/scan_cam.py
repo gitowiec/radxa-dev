@@ -1,36 +1,36 @@
 import cv2
 
-print("📸 开始全自动扫描可用摄像头节点...")
+print("Scanning for available camera nodes...")
 
-# 根据你板子的情况，遍历 0, 1, 4, 5
+# Iterate over video nodes present on this board: 0, 1, 4, 5
 for i in [0, 1, 4, 5]:
-    print(f"\n👉 正在尝试打开摄像头索引: {i} (/dev/video{i})...")
-    
-    # 直接传整数，不带其他花里胡哨的参数
+    print(f"\nTrying camera index: {i} (/dev/video{i})...")
+
     cap = cv2.VideoCapture(i)
-    
+
     if cap.isOpened():
-        print(f"   [+] 节点 {i} 可以打开！正在尝试读取画面...")
-        # 丢弃前几帧（让摄像头适应光线）
+        print(f"   [+] Node {i} opened! Attempting to read a frame...")
+        # Discard a few frames to let the camera adapt to light conditions
         for _ in range(5):
             cap.read()
-            
+
         ret, frame = cap.read()
         if ret:
-            print(f"   🎉 成功！！！节点 {i} 完美出图！")
-            print(f"   📏 画面分辨率: {frame.shape[1]}x{frame.shape[0]}")
+            print(f"   Success! Node {i} produced a frame.")
+            print(f"   Resolution: {frame.shape[1]}x{frame.shape[0]}")
             cv2.imwrite(f"success_cam_{i}.jpg", frame)
-            print(f"   💾 已保存测试照片: success_cam_{i}.jpg")
+            print(f"   Saved test image: success_cam_{i}.jpg")
             cap.release()
-            
-            print(f"\n✅ 结论：请去修改 ai_pet_core.py，把 cam_id 改成 {i} 即可！")
+
+            print(f"\nResult: set cam_id to {i} in ai_pet_core.py")
             exit(0)
         else:
-            print(f"   ⚠️ 节点 {i} 能打开，但读不到画面 (可能是ISP节点或没有数据流入)。")
-        
+            print(f"   Node {i} opened but produced no frame (may be an ISP sub-node with no active stream).")
+
         cap.release()
     else:
-        print(f"   ❌ 节点 {i} 拒绝访问或打开失败。")
+        print(f"   Node {i}: access denied or open failed.")
 
-print("\n😭 扫描完毕，所有节点都读不到画面。")
-print("👉 请检查：1. 勾选摄像头配置后是否重启了板子？ 2. 摄像头的排线金手指是否插反了？")
+print("\nScan complete — no node produced a usable frame.")
+print("Check: 1. Did you reboot after enabling the camera overlay in rsetup? "
+      "2. Is the camera FPC ribbon inserted the right way?")

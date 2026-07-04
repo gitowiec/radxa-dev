@@ -1,0 +1,81 @@
+**It worked.** Smiling 😄 is detected, No Face is also distinguished — the full pipeline is running end-to-end.
+
+4 FPS is normal for this configuration — 1080p decode + MediaPipe FaceMesh on A72 pure CPU. There is room for optimisation later, but the core functionality is solid.
+
+---
+
+## Full debugging story — what happened and why
+
+### Root cause
+
+The Radxa Cubie A7Z uses an Allwinner A733 SoC. Its camera driver architecture is fundamentally different from a USB webcam or a Raspberry Pi:
+
+```
+IMX415 sensor
+    ↓ MIPI CSI
+Allwinner VIN (Video Input) driver
+    ↓
+Allwinner ISP hardware (Image Signal Processor)
+    ↓  ← must be controlled by the closed-source libAWIspApi.so
+/dev/video1 (outputs processed NV12 frames)
+```
+
+The ISP is **closed-source and chip-specific**. Any standard tool (standard OpenCV, standard GStreamer v4l2src) that tries to open `/dev/video1` without this library gets a shell — the device node exists, the format list appears, but reading data immediately returns `Invalid argument`.
+
+---
+
+### Debugging path and key discoveries at each stage
+
+**Stage 1: Confirm the hardware is fine**
+
+`dmesg | grep imx415` showed `imx415_mipi` loaded, proving the sensor and ribbon cable are working. The problem is in software.
+
+**Stage 2: Pinpoint the missing closed-source library**
+
+```
+Failed to load plugin 'libgstvideo4linux2.so': libAWIspApi.so: cannot open shared object file
+```
+
+This error message was the turning point. It shows that the Allwinner-patched GStreamer v4l2src plugin dynamically links `libAWIspApi.so` at runtime, and that library was not pre-installed.
+
+**Stage 3: Install the correct ISP library**
+
+Used `apt-file search libAWIspApi.so` to find the package, then installed `libawispapi-isp-602-arm64` (the ISP602 variant matching the A733's ISP hardware core). Cleared the GStreamer plugin blacklist cache at `~/.cache/gstreamer-1.0/`. The lower-level pipeline was now functional.
+
+Verification:
+```bash
+gst-launch-1.0 v4l2src device=/dev/video1 en-awisp=1 en-largemode=1 ! \
+  video/x-raw,format=NV12,width=1920,height=1080,framerate=30/1 ! fakesink
+```
+`IPCORE: ISP602` appeared in the output and the stream ran continuously — hardware layer fully confirmed.
+
+**Stage 4: The Python trap**
+
+`gst-launch` worked, but Python `cv2.VideoCapture` failed. Reason: `uv pip install opencv-python` inside the venv installs the PyPI generic build of OpenCV, which **bundles its own GStreamer runtime** and cannot see the Radxa/Allwinner patched plugins in the system GStreamer.
+
+Fix: uninstall the PyPI OpenCV from the venv and fall back to the system-installed `python3-opencv 4.5.1` (the version Radxa/Allwinner compiled for the board, linked against the correct GStreamer). The venv was created with `--system-site-packages` so the system package is accessible.
+
+Also downgraded NumPy from 2.0.2 to `<2` because the system OpenCV was compiled against the NumPy 1.x ABI.
+
+**The working pipeline:**
+```python
+pipeline = (
+    "v4l2src device=/dev/video1 en-awisp=1 en-largemode=1 ! "
+    "video/x-raw,format=NV12,width=1920,height=1080,framerate=30/1 ! "
+    "videoconvert ! video/x-raw,format=BGR ! "
+    "appsink drop=true sync=false"
+)
+cap = cv2.VideoCapture(pipeline, cv2.CAP_GSTREAMER)
+```
+
+---
+
+### Key lessons
+
+1. **Camera debugging on ARM SBCs must start from the driver layer, not Python.** Always confirm driver loading with `dmesg`, plugin availability with `gst-inspect-1.0`, and only then proceed to Python code.
+
+2. **PyPI opencv-python is a trap on embedded platforms.** Its bundled GStreamer runtime is generic and blind to vendor-patched plugins. Always use the distro-packaged OpenCV provided by the board vendor.
+
+3. **Allwinner ISP is closed-source — install the version that matches your chip's ISP generation.** ISP601 and ISP602 correspond to different IP core revisions; installing the wrong one also fails.
+
+4. **GStreamer maintains a plugin blacklist cache.** After fixing a missing library, always delete `~/.cache/gstreamer-1.0/` or the plugin will still be skipped.

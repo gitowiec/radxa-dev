@@ -1,75 +1,74 @@
-# Radxa Cubie A7Z + IMX415 摄像头 + MediaPipe 完整配置指南
+# Radxa Cubie A7Z + IMX415 Camera + MediaPipe — Complete Setup Guide
 
-> **适用环境**：Radxa Cubie A7Z（全志 A733 芯片）、Radxa Camera 4K（IMX415 传感器）、Debian Bullseye、SSH 远程开发  
-> **目标**：通过 SSH 无显示器环境，让 Python + MediaPipe 实时读取摄像头画面并做 AI 推理  
-> **作者**：基于真实踩坑经历整理，覆盖所有隐藏陷阱
-
----
-
-## 背景：为什么这块板子的摄像头这么难搞？
-
-在普通 x86 电脑或树莓派上，插上 USB 摄像头，`cv2.VideoCapture(0)` 就能用。但全志芯片（Allwinner）的架构完全不同：
-
-```
-IMX415 传感器
-    ↓ MIPI CSI 总线
-全志 VIN 驱动（vin_v4l2 内核模块）
-    ↓
-全志 ISP 硬件（Image Signal Processor，闭源）
-    ↓  ← 必须由 libAWIspApi.so 这个闭源库控制
-/dev/video1（输出处理后的 NV12 图像）
-    ↓
-GStreamer（全志魔改版 v4l2src 插件）
-    ↓
-Python OpenCV（必须是厂商编译版，不能用 PyPI 通用版）
-```
-
-**核心矛盾**：整条链路中有两个"闭源黑盒"——ISP 固件库和魔改 GStreamer 插件，缺任何一环都无法出图。通用工具（标准 OpenCV、标准 GStreamer）对这条链路一无所知。
+> **Target environment**: Radxa Cubie A7Z (Allwinner A733 SoC), Radxa Camera 4K (IMX415 sensor), Debian Bullseye, SSH remote development
+> **Goal**: Read live camera frames via Python + MediaPipe over SSH without a monitor and run real-time AI inference
+> **Source**: Compiled from real debugging sessions, covering every hidden pitfall
 
 ---
 
-## 第一步：硬件连接与系统配置
+## Background: Why is the camera so hard to get working on this board?
 
-### 1.1 摄像头物理连接
+On a regular x86 PC or Raspberry Pi, you plug in a USB webcam, call `cv2.VideoCapture(0)`, and it works. The Allwinner SoC architecture is completely different:
 
-将 Radxa Camera 4K 的 FPC 排线插入板子的 MIPI CSI 接口。  
-**注意排线方向**：金手指（触点面）朝向通常有标注，插反后设备节点存在但读不到数据。
+```
+IMX415 sensor
+    ↓ MIPI CSI bus
+Allwinner VIN driver (vin_v4l2 kernel module)
+    ↓
+Allwinner ISP hardware (Image Signal Processor — closed-source)
+    ↓  ← must be driven by the closed-source libAWIspApi.so
+/dev/video1 (outputs processed NV12 frames)
+    ↓
+GStreamer (Allwinner-patched v4l2src plugin)
+    ↓
+Python OpenCV (must be the vendor-compiled build, NOT the PyPI generic build)
+```
 
-### 1.2 启用摄像头设备树插件（必须做）
+**The core problem**: the entire stack contains two "closed-source black boxes" — the ISP firmware library and the patched GStreamer plugin. Any generic tool (standard OpenCV, standard GStreamer) is unaware of this chain and cannot make it work.
+
+---
+
+## Step 1: Hardware Connection and System Configuration
+
+### 1.1 Physical camera connection
+
+Insert the Radxa Camera 4K FPC ribbon into the board's MIPI CSI connector.
+**Mind the ribbon orientation**: the gold contacts face a specific direction as marked on the connector. Inserting it backwards leaves the device node present but produces no data.
+
+### 1.2 Enable the camera device-tree overlay (mandatory)
 
 ```bash
-# 使用 Radxa 官方配置工具
 sudo rsetup
 ```
 
-进入 `Overlays` → `Manage overlays`，勾选 `Enable Radxa Camera 4K`，保存后**必须重启**：
+Navigate to `Overlays` → `Manage overlays`, check `Enable Radxa Camera 4K`, save, then **reboot** (required):
 
 ```bash
 sudo reboot
 ```
 
-**为什么必须重启**：Device Tree Overlay 是启动时加载的硬件描述文件，修改后只有重启才能让内核重新初始化引脚和 MIPI 总线。
+**Why a reboot is required**: Device Tree Overlays are hardware-description files loaded at boot time. The kernel only re-initialises the pins and MIPI bus on the next startup.
 
-### 1.3 验证驱动已加载
+### 1.3 Verify the driver loaded
 
-重启后 SSH 连回板子，运行：
+After rebooting and re-connecting via SSH:
 
 ```bash
 dmesg | grep -i imx415
 ```
 
-**预期输出**（出现以下内容说明传感器驱动加载成功）：
+**Expected output** (sensor driver loaded successfully):
 ```
 [    x.xxxxxx] imx415_mipi: ...
 ```
 
-如果没有任何输出，说明设备树没生效（重新检查 rsetup 配置并重启）。
+If there is no output, the device tree did not take effect — re-check the rsetup configuration and reboot again.
 
 ```bash
 ls -l /dev/video*
 ```
 
-**预期输出**：
+**Expected output**:
 ```
 crw-rw----+ 1 root video 81, 0 ... /dev/video0
 crw-rw----+ 1 root video 81, 1 ... /dev/video1
@@ -77,24 +76,24 @@ crw-rw----+ 1 root video 81, 2 ... /dev/video4
 crw-rw----+ 1 root video 81, 3 ... /dev/video5
 ```
 
-在全志芯片上，`/dev/video1` 是 ISP 经过处理后的主输出节点（YUV 格式，适合 AI 使用）。`/dev/video0` 是 ISP 的另一路，`video4/5` 通常是底层 RAW 传感器节点。
+On Allwinner SoCs, `/dev/video1` is the primary ISP output node (YUV format, suitable for AI). `/dev/video0` is the ISP's secondary output; `video4/5` are typically the raw sensor nodes.
 
 ---
 
-## 第二步：安装系统级依赖
+## Step 2: Install System-Level Dependencies
 
-### 2.1 安装全志 ISP 闭源固件库（最关键的一步）
+### 2.1 Install the Allwinner ISP closed-source firmware library (the most critical step)
 
-这是整个踩坑过程中最隐蔽的问题。全志魔改的 GStreamer v4l2src 插件在运行时动态加载 `libAWIspApi.so`，如果这个库不存在，GStreamer 会报：
+This is the most hidden problem in the entire process. The Allwinner-patched GStreamer v4l2src plugin dynamically loads `libAWIspApi.so` at runtime. If this library is absent, GStreamer reports:
 
 ```
 Failed to load plugin 'libgstvideo4linux2.so': libAWIspApi.so: cannot open shared object file
 WARNING: erroneous pipeline: no element "v4l2src"
 ```
 
-注意：报错说 `no element "v4l2src"`，但实际原因是底层库缺失，而不是插件本身没装——这是一个误导性的错误信息。
+Note: the error says `no element "v4l2src"`, but the real cause is the missing low-level library — this is a misleading error message.
 
-**查找正确的包名**：
+**Find the correct package name**:
 
 ```bash
 sudo apt install apt-file -y
@@ -102,23 +101,23 @@ sudo apt-file update
 apt-file search libAWIspApi.so
 ```
 
-**预期输出**：
+**Expected output**:
 ```
 libAWIspApi-isp-601-arm64: /usr/lib/aarch64-linux-gnu/libAWIspApi.so
 libAWIspApi-isp-602-arm64: /usr/lib/aarch64-linux-gnu/libAWIspApi.so
 ```
 
-601 和 602 对应全志不同代的 ISP 硬核。A733 芯片使用 ISP602。
+601 and 602 correspond to different Allwinner ISP hardware generations. The A733 chip uses ISP602.
 
-**安装**（注意：Debian 包名必须全小写）：
+**Install** (note: Debian package names are all lowercase):
 
 ```bash
 sudo apt install libawispapi-isp-602-arm64 -y
 ```
 
-**为什么不能两个都装**：601 和 602 都会安装到同一路径，会产生文件冲突。
+**Why not install both**: 601 and 602 both install to the same path and will conflict.
 
-### 2.2 安装系统级 OpenCV 和 GStreamer
+### 2.2 Install system-level OpenCV and GStreamer
 
 ```bash
 sudo apt update
@@ -133,17 +132,17 @@ sudo apt install \
   -y
 ```
 
-**为什么用 apt 装 OpenCV 而不是 pip**：PyPI 上的 `opencv-python` 是为通用 x86/ARM 环境编译的，内置了标准 GStreamer 运行时，**看不到** Radxa/全志定制的 GStreamer 插件。必须使用 Radxa 官方源提供的 `python3-opencv`，它链接了正确的系统 GStreamer 库。
+**Why use apt-installed OpenCV and not pip**: PyPI `opencv-python` is compiled for a generic x86/ARM environment and bundles its own standard GStreamer runtime — it **cannot see** the Radxa/Allwinner custom GStreamer plugins. The `python3-opencv` package from the Radxa apt repository links against the correct system GStreamer.
 
-### 2.3 刷新动态库缓存
+### 2.3 Refresh the dynamic library cache
 
 ```bash
 sudo ldconfig
 ```
 
-### 2.4 清除 GStreamer 插件黑名单缓存
+### 2.4 Clear the GStreamer plugin blacklist cache
 
-GStreamer 有一个重要机制：当某个插件加载失败时，它会把这个插件记入黑名单缓存。即使之后把缺失的库装上了，只要缓存没清，GStreamer 还是会跳过这个插件。
+GStreamer records plugins that failed to load in a blacklist cache. Even after installing the missing library, GStreamer will still skip the plugin until the cache is cleared.
 
 ```bash
 rm -rf ~/.cache/gstreamer-1.0/
@@ -151,28 +150,28 @@ rm -rf ~/.cache/gstreamer-1.0/
 
 ---
 
-## 第三步：底层验证（先不用 Python）
+## Step 3: Low-Level Verification (before writing any Python)
 
-在写任何 Python 代码之前，先用原生工具验证链路，可以避免把驱动问题误判为代码问题。
+Verify the stack with native tools first — this avoids mistaking a driver-level problem for a code bug.
 
-### 3.1 验证 GStreamer 能识别 v4l2src
+### 3.1 Verify GStreamer can see v4l2src
 
 ```bash
 gst-inspect-1.0 v4l2src 2>&1 | head -5
 ```
 
-**预期输出**（有内容说明插件正常）：
+**Expected output** (content present = plugin is OK):
 ```
 Factory Details:
   Rank                     primary (256)
   Long-name                Video (video4linux2) Source
 ```
 
-如果仍然报 `No such element or plugin 'v4l2src'`，说明 ISP 库或 GStreamer 缓存问题未解决。
+If it still says `No such element or plugin 'v4l2src'`, the ISP library or GStreamer cache issue is not resolved.
 
-### 3.2 用 gst-launch 测试出图（不需要显示器）
+### 3.2 Test frame capture with gst-launch (no monitor required)
 
-`fakesink` 是 GStreamer 的"黑洞"——它接收数据但不显示，适合在 SSH 无显示器环境下验证数据流。
+`fakesink` is GStreamer's "black hole" — it receives data but discards it, which is perfect for headless SSH verification.
 
 ```bash
 gst-launch-1.0 v4l2src device=/dev/video1 en-awisp=1 en-largemode=1 ! \
@@ -180,12 +179,12 @@ gst-launch-1.0 v4l2src device=/dev/video1 en-awisp=1 en-largemode=1 ! \
   fakesink
 ```
 
-**参数说明**：
-- `en-awisp=1`：告诉全志魔改版 v4l2src 启用 Allwinner ISP，让 ISP 硬件接管图像处理
-- `en-largemode=1`：启用 ISP 的大分辨率模式，允许 4K→1080P 硬件缩放
-- `fakesink`：丢弃数据不显示（SSH 环境下不能用 `xvimagesink` 弹窗）
+**Parameter notes**:
+- `en-awisp=1`: tells the Allwinner-patched v4l2src to activate the Allwinner ISP
+- `en-largemode=1`: enables the ISP's large-resolution mode, allowing 4K→1080P hardware downscaling
+- `fakesink`: discard frames without displaying (no display server available in SSH)
 
-**预期输出**（出现以下内容并持续运行说明成功）：
+**Expected output** (pipeline running continuously = success):
 ```
 Setting pipeline to PLAYING ...
 [ISP]>>>>>>>>>>>>>>>>>>>> ISP VERSION INFO <<<<<<<<<<<<<<<<<<<
@@ -193,26 +192,25 @@ IPCORE: ISP602
 [ISP]find imx415_mipi_3840_2160_30_0 [imx415_mipi_3840_2160_isp_cfg] isp config
 ```
 
-按 `Ctrl+C` 停止。出现 `IPCORE: ISP602` 说明硬件 ISP 已经接管了摄像头。
+Press `Ctrl+C` to stop. The presence of `IPCORE: ISP602` confirms the hardware ISP has taken control of the camera.
 
-那些 `[ISP_WARN]` 和 `[ISP_ERR]` 日志（比如无法保存 bin 文件、温度读取失败）是全志底层的常规噪音，**不影响出图**，直接忽略。
+The `[ISP_WARN]` and `[ISP_ERR]` log lines (e.g. unable to save bin files, temperature read failures) are routine noise from the Allwinner ISP firmware — **they do not affect output** and can be ignored.
 
 ---
 
-## 第四步：建立 Python 开发环境
+## Step 4: Set Up the Python Development Environment
 
-### 4.1 安装 uv（现代 Python 包管理器）
+### 4.1 Install uv (modern Python package manager)
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
 source $HOME/.local/bin/env
-# 永久生效
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 ```
 
-### 4.2 创建虚拟环境
+### 4.2 Create a virtual environment
 
-关键参数 `--system-site-packages`：允许虚拟环境访问系统级的 `python3-opencv`（即 apt 装的带 GStreamer 版本）。
+The critical flag is `--system-site-packages`: it allows the venv to access the system-installed `python3-opencv` (the apt version with correct GStreamer support).
 
 ```bash
 mkdir ~/my_project && cd ~/my_project
@@ -220,33 +218,33 @@ uv venv --system-site-packages
 source .venv/bin/activate
 ```
 
-### 4.3 安装 AI 推理依赖
+### 4.3 Install AI inference dependencies
 
-**只安装 mediapipe 和 pyserial，不要装 opencv-python**：
+**Install only mediapipe and pyserial — do NOT install opencv-python**:
 
 ```bash
-export UV_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"  # 国内加速
+export UV_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"  # mirror (optional)
 uv pip install mediapipe pyserial "numpy<2"
 ```
 
-**为什么 numpy 要锁定 `<2`**：系统的 `python3-opencv 4.5.1` 是用 NumPy 1.x ABI 编译的，如果 NumPy 升级到 2.0，导入 cv2 时会报 `_ARRAY_API not found`。
+**Why pin `numpy<2`**: the system `python3-opencv 4.5.1` was compiled against the NumPy 1.x ABI. Upgrading NumPy to 2.0 causes `_ARRAY_API not found` on import.
 
-**为什么不装 opencv-python**：如果装了，pip 版的 cv2 会覆盖系统版，导致 GStreamer 管道失效。
+**Why not install opencv-python**: if installed, the PyPI version overrides the system `cv2`, breaking the GStreamer pipeline.
 
-### 4.4 验证 OpenCV 来源和 GStreamer 支持
+### 4.4 Verify OpenCV origin and GStreamer support
 
 ```bash
 python3 -c "import cv2; print(cv2.__version__, cv2.__file__)"
-# 预期：4.5.1  /usr/lib/python3/dist-packages/cv2.cpython-39-aarch64-linux-gnu.so
-# 路径必须是 /usr/lib/... 而不是 .venv/...
+# Expected: 4.5.1  /usr/lib/python3/dist-packages/cv2.cpython-39-aarch64-linux-gnu.so
+# Path must be /usr/lib/..., NOT .venv/...
 
-python3 -c "import cv2; print('GStreamer支持:', 'GStreamer' in cv2.getBuildInformation())"
-# 预期：GStreamer支持: True
+python3 -c "import cv2; print('GStreamer support:', 'GStreamer' in cv2.getBuildInformation())"
+# Expected: GStreamer support: True
 ```
 
 ---
 
-## 第五步：Python 摄像头测试
+## Step 5: Python Camera Test
 
 ```python
 # test_camera.py
@@ -263,15 +261,15 @@ pipeline = (
 cap = cv2.VideoCapture(pipeline, cv2.CAP_GSTREAMER)
 
 if not cap.isOpened():
-    print("❌ 管道打开失败")
+    print("Failed to open pipeline")
 else:
-    print("✅ 管道打开成功，正在读取画面...")
-    for _ in range(10):  # 丢弃前10帧，让ISP自动曝光稳定
+    print("Pipeline opened, reading frame...")
+    for _ in range(10):  # discard first 10 frames while ISP auto-exposure settles
         cap.read()
     ret, frame = cap.read()
     if ret:
         cv2.imwrite("test.jpg", frame)
-        print(f"🎉 出图成功！分辨率: {frame.shape[1]}x{frame.shape[0]}")
+        print(f"Frame captured! Resolution: {frame.shape[1]}x{frame.shape[0]}")
     cap.release()
 ```
 
@@ -279,11 +277,11 @@ else:
 python3 test_camera.py
 ```
 
-用 SCP 或 VSCode Remote-SSH 把 `test.jpg` 拷到本地查看。
+Copy `test.jpg` to your local machine via SCP or VSCode Remote-SSH to view it.
 
 ---
 
-## 第六步：接入 MediaPipe 做 AI 推理
+## Step 6: Integrate MediaPipe for AI Inference
 
 ```python
 # ai_core.py
@@ -292,7 +290,6 @@ import mediapipe as mp
 import time
 import math
 
-# 初始化 MediaPipe Face Mesh
 mp_face_mesh = mp.solutions.face_mesh
 face_mesh = mp_face_mesh.FaceMesh(
     max_num_faces=1,
@@ -302,7 +299,7 @@ face_mesh = mp_face_mesh.FaceMesh(
 )
 
 def detect_smile(landmarks):
-    """通过嘴角宽高比判断微笑"""
+    """Detect a smile using the mouth corner-to-height aspect ratio."""
     def dist(a, b):
         return math.hypot(a.x - b.x, a.y - b.y)
     mouth_width = dist(landmarks[61], landmarks[291])
@@ -319,10 +316,10 @@ def main():
 
     cap = cv2.VideoCapture(pipeline, cv2.CAP_GSTREAMER)
     if not cap.isOpened():
-        print("❌ 管道打开失败")
+        print("Failed to open pipeline")
         return
 
-    print("✅ 摄像头已开启，开始推理...\n")
+    print("Camera running, starting inference...\n")
     fps_start = time.time()
     fps_counter = 0
 
@@ -332,8 +329,8 @@ def main():
             if not ret:
                 continue
 
-            # 缩小到 640x360 再给 MediaPipe，大幅节省 CPU
-            # MediaPipe 内部模型输入尺寸很小，传 1080p 纯属浪费
+            # Downscale to 640x360 before passing to MediaPipe — saves significant CPU
+            # (MediaPipe's internal model input is small; sending 1080p is wasteful)
             small = cv2.resize(frame, (640, 360))
             rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
             results = face_mesh.process(rgb)
@@ -353,7 +350,7 @@ def main():
                 fps_start = time.time()
 
     except KeyboardInterrupt:
-        print("\n🛑 退出")
+        print("\nStopped")
     finally:
         cap.release()
         face_mesh.close()
@@ -366,44 +363,44 @@ if __name__ == "__main__":
 python3 ai_core.py
 ```
 
-对着摄像头，终端会每秒打印 FPS 和表情状态。
+Point the camera at your face — the terminal prints FPS and expression state every second.
 
 ---
 
-## 常见错误速查表
+## Common Errors Reference
 
-| 错误信息 | 原因 | 解决方法 |
-|---------|------|---------|
-| `no element "v4l2src"` | `libAWIspApi.so` 缺失 | `sudo apt install libawispapi-isp-602-arm64 -y` |
-| `no property "en-awisp"` | 用的是标准 GStreamer，不是全志魔改版 | 检查 GStreamer 插件来源，重装 `gstreamer1.0-plugins-good` 从 Radxa 源 |
-| `VIDIOC_REQBUFS returned -1 (Invalid argument)` | ISP 库缺失，底层无法分配缓冲区 | 同上，安装 ISP 库 |
-| `select() timeout` | 标准 V4L2 直接调用，没有经过 ISP | 必须走 GStreamer 管道，不能用 `cv2.VideoCapture(1, cv2.CAP_V4L2)` |
-| `_ARRAY_API not found` | NumPy 2.x 与旧版 OpenCV 不兼容 | `uv pip install "numpy<2"` |
-| `GStreamer支持: False` | venv 里有 PyPI 版 opencv-python 覆盖了系统版 | `uv pip uninstall opencv-python opencv-contrib-python` |
-| 图像颜色异常（偏紫/绿条纹） | NV12 输出的 stride 与 videoconvert 不匹配 | 在管道中添加 `videoscale` 或指定 `pixel-aspect-ratio` |
-| FPS 只有 4~5 | 正常，CPU 纯软件跑 FaceMesh 的瓶颈 | 降低输入分辨率到 640x360（已在代码中实现） |
-
----
-
-## 关键原理总结
-
-### 为什么不能用 `cv2.VideoCapture(1)` 直接调用？
-
-全志 VIN 驱动需要 ISP 库来控制曝光、白平衡等参数。没有 ISP 初始化的情况下，即使设备节点存在，调用 `VIDIOC_REQBUFS`（请求缓冲区）也会直接被内核拒绝，返回 `Invalid argument`。必须通过全志魔改的 GStreamer v4l2src（它在内部调用 ISP API）才能正确初始化硬件。
-
-### 为什么 PyPI 的 opencv-python 不行？
-
-PyPI 版 OpenCV 打包时内嵌了自己的 GStreamer 插件集（通用版），在运行时优先使用自己内嵌的，而不是系统的。系统里全志魔改的 `libgstvideo4linux2.so` 对 PyPI 版 OpenCV 完全不可见。
-
-### 为什么要先用 gst-launch 验证再用 Python？
-
-`gst-launch` 直接使用系统 GStreamer，排除了 Python/OpenCV 这一层的变量。如果 `gst-launch` 能跑通但 Python 不行，问题一定在 OpenCV 的 GStreamer 后端；如果 `gst-launch` 本身不行，问题在系统 GStreamer 层，跟 Python 无关。这种分层排错是嵌入式开发的标准方法。
+| Error message | Cause | Fix |
+|---|---|---|
+| `no element "v4l2src"` | `libAWIspApi.so` missing | `sudo apt install libawispapi-isp-602-arm64 -y` |
+| `no property "en-awisp"` | Running standard GStreamer, not Allwinner-patched version | Check plugin origin; reinstall `gstreamer1.0-plugins-good` from Radxa repo |
+| `VIDIOC_REQBUFS returned -1 (Invalid argument)` | ISP library missing; kernel cannot allocate buffers | Install the ISP library (same as above) |
+| `select() timeout` | Direct V4L2 call without ISP init | Must use GStreamer pipeline — `cv2.VideoCapture(1, cv2.CAP_V4L2)` will not work |
+| `_ARRAY_API not found` | NumPy 2.x incompatible with old OpenCV | `uv pip install "numpy<2"` |
+| `GStreamer support: False` | PyPI opencv-python overrides system cv2 in the venv | `uv pip uninstall opencv-python opencv-contrib-python` |
+| Strange colours (purple tint / green stripes) | NV12 output stride mismatch in videoconvert | Add `videoscale` to the pipeline or set `pixel-aspect-ratio` |
+| FPS only 4–5 | Normal — CPU-only FaceMesh bottleneck | Reduce input resolution to 640x360 (already done in the code above) |
 
 ---
 
-## 后续扩展方向
+## Key Concepts
 
-- **串口通信**：在表情检测到特定状态时，通过 `pyserial` 向 STM32 发送指令
-- **帧率优化**：将输入分辨率改为 `640x480`，可以提升到 8~10 FPS
-- **NPU 加速**：使用全志 NPU SDK 将模型转换为 `.nb` 格式，在 VeriSilicon NPU 上推理
-- **图像色彩修复**：NV12 stride 对齐问题可通过在管道中加入 `videoscale` 元素解决
+### Why `cv2.VideoCapture(1)` doesn't work directly
+
+The Allwinner VIN driver requires the ISP library to control exposure, white balance, and other parameters. Without ISP initialisation, even though the device node exists, the `VIDIOC_REQBUFS` ioctl (request buffer) is rejected by the kernel with `Invalid argument`. Only the Allwinner-patched GStreamer v4l2src (which calls the ISP API internally) can correctly initialise the hardware.
+
+### Why PyPI opencv-python doesn't work
+
+PyPI OpenCV bundles its own GStreamer plugin set (generic build) and prefers its embedded plugins at runtime. The Allwinner-patched `libgstvideo4linux2.so` in the system GStreamer is completely invisible to the PyPI build.
+
+### Why test with gst-launch before Python
+
+`gst-launch` uses the system GStreamer directly, eliminating the Python/OpenCV layer as a variable. If `gst-launch` works but Python doesn't, the problem is in OpenCV's GStreamer backend. If `gst-launch` itself fails, the problem is in the system GStreamer layer — unrelated to Python. This layered debugging approach is standard practice in embedded development.
+
+---
+
+## Next Steps
+
+- **Serial communication**: send commands to an STM32 via `pyserial` when a specific expression is detected
+- **Frame rate optimisation**: reduce input resolution to `640x480` for 8–10 FPS
+- **NPU acceleration**: convert models to `.nb` format using the Allwinner NPU SDK and run inference on the VeriSilicon NPU
+- **Colour correction**: NV12 stride alignment issues can be fixed by adding `videoscale` to the GStreamer pipeline

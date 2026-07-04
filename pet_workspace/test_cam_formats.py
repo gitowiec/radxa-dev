@@ -2,7 +2,7 @@
 import cv2
 import time
 
-# 常见格式和分辨率组合（根据你的v4l2-ctl输出可以扩展）
+# Common format/resolution combinations (extend based on your v4l2-ctl output)
 formats = [
     ("NV12", 640, 480),
     ("NV12", 1280, 720),
@@ -21,7 +21,7 @@ formats = [
 devices = [0, 1]  # /dev/video0, /dev/video1
 
 for dev in devices:
-    print(f"\n===== 测试设备 /dev/video{dev} =====")
+    print(f"\n===== Testing device /dev/video{dev} =====")
     for fmt, w, h in formats:
         pipeline = (
             f"v4l2src device=/dev/video{dev} ! "
@@ -29,18 +29,17 @@ for dev in devices:
             "videoconvert ! video/x-raw,format=BGR ! "
             "appsink drop=true sync=false"
         )
-        print(f"尝试: {fmt} {w}x{h}", end=" ... ")
+        print(f"Trying: {fmt} {w}x{h}", end=" ... ")
         cap = cv2.VideoCapture(pipeline, cv2.CAP_GSTREAMER)
         if cap.isOpened():
             ret, frame = cap.read()
             if ret:
-                print(f"✅ 成功！帧尺寸: {frame.shape}")
-                # 保存一帧验证
+                print(f"OK! Frame shape: {frame.shape}")
                 cv2.imwrite(f"success_{dev}_{fmt}_{w}x{h}.jpg", frame)
-                print(f"   已保存 success_{dev}_{fmt}_{w}x{h}.jpg")
+                print(f"   Saved success_{dev}_{fmt}_{w}x{h}.jpg")
             else:
-                print("❌ 打开成功但无法读取帧")
+                print("Opened but failed to read frame")
             cap.release()
         else:
-            print("❌ 管道打开失败")
-        time.sleep(0.2)  # 避免过快
+            print("Pipeline open failed")
+        time.sleep(0.2)  # avoid hammering the driver

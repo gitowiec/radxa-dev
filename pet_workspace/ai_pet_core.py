@@ -20,7 +20,7 @@ def detect_smile(landmarks):
     return (mouth_width / (mouth_height + 1e-6)) > 2.5
 
 def main():
-    print("🚀 启动 AI 视觉感知...")
+    print("Starting AI vision perception...")
 
     pipeline = (
         "v4l2src device=/dev/video1 en-awisp=1 en-largemode=1 ! "
@@ -31,10 +31,10 @@ def main():
 
     cap = cv2.VideoCapture(pipeline, cv2.CAP_GSTREAMER)
     if not cap.isOpened():
-        print("❌ 管道打开失败")
+        print("Failed to open GStreamer pipeline")
         return
 
-    print("✅ 摄像头已开启，开始推理...\n")
+    print("Camera opened, starting inference...\n")
     fps_start = time.time()
     fps_counter = 0
 
@@ -44,7 +44,7 @@ def main():
             if not ret:
                 continue
 
-            # 缩小到 640x360 再给 MediaPipe，省 CPU
+            # Downscale to 640x360 before passing to MediaPipe to reduce CPU load
             small = cv2.resize(frame, (640, 360))
             rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
             results = face_mesh.process(rgb)
@@ -62,7 +62,7 @@ def main():
                 fps_start = time.time()
 
     except KeyboardInterrupt:
-        print("\n🛑 退出")
+        print("\nStopped")
     finally:
         cap.release()
         face_mesh.close()

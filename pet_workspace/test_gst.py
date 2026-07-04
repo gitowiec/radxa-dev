@@ -1,9 +1,9 @@
 import cv2
 import time
 
-print("🚀 正在通过带【强制格式协商】的 GStreamer 管道唤醒摄像头...")
+print("Waking up camera via GStreamer pipeline with forced format negotiation...")
 
-# 策略1：强制 1080P NV12 格式 (最适合 AI 跑帧率的模式)
+# Strategy 1: force 1080P NV12 (best mode for AI frame rate)
 pipeline_1080p = (
     "v4l2src device=/dev/video1 ! "
     "video/x-raw,format=NV12,width=1920,height=1080 ! "
@@ -11,7 +11,7 @@ pipeline_1080p = (
     "appsink drop=true sync=false"
 )
 
-# 策略2：强制 4K NV12 格式 (IMX415 原生分辨率)
+# Strategy 2: force native 4K NV12 (IMX415 native resolution)
 pipeline_4k = (
     "v4l2src device=/dev/video1 ! "
     "video/x-raw,format=NV12,width=3840,height=2160 ! "
@@ -19,7 +19,7 @@ pipeline_4k = (
     "appsink drop=true sync=false"
 )
 
-# 策略3：尝试 video0 (有时全志会把缩放后的流放在 video0)
+# Strategy 3: try video0 (Allwinner sometimes puts the downscaled stream on video0)
 pipeline_video0 = (
     "v4l2src device=/dev/video0 ! "
     "video/x-raw,format=NV12,width=1920,height=1080 ! "
@@ -27,42 +27,42 @@ pipeline_video0 = (
     "appsink drop=true sync=false"
 )
 
-pipelines =[
-    ("【1080P 模式 - video1】", pipeline_1080p),
-    ("【4K原生 模式 - video1】", pipeline_4k),
-    ("【1080P 模式 - video0】", pipeline_video0)
+pipelines = [
+    ("[1080P mode - video1]", pipeline_1080p),
+    ("[4K native mode - video1]", pipeline_4k),
+    ("[1080P mode - video0]", pipeline_video0)
 ]
 
 success = False
 
 for pipe_name, pipeline in pipelines:
-    print(f"\n👉 正在尝试管道: {pipe_name} ...")
+    print(f"\nTrying pipeline: {pipe_name} ...")
     cap = cv2.VideoCapture(pipeline, cv2.CAP_GSTREAMER)
-    
+
     if cap.isOpened():
-        print("   [+] 管道打通！正在预热 ISP 测光...")
-        # 丢弃前 15 帧，让 ISP 的自动曝光(AE)稳定下来
+        print("   [+] Pipeline opened! Warming up ISP auto-exposure...")
+        # Discard first 15 frames to let ISP auto-exposure (AE) stabilise
         for _ in range(15):
             cap.read()
             time.sleep(0.05)
-            
+
         ret, frame = cap.read()
         if ret:
             h, w = frame.shape[:2]
-            print(f"   🎉 🥳 太牛了！出图成功！画面分辨率: {w}x{h}")
+            print(f"   Frame captured successfully! Resolution: {w}x{h}")
             filename = f"success_gst_{w}x{h}.jpg"
             cv2.imwrite(filename, frame)
-            print(f"   💾 照片已保存为 {filename}，快拷出来看看！")
+            print(f"   Saved as {filename}")
             success = True
             cap.release()
             break
         else:
-            print("   ❌ 管道虽然通了，但读不到帧。")
+            print("   Pipeline opened but no frame received.")
         cap.release()
     else:
-        print("   ❌ 管道协商失败，被驱动拒绝。")
+        print("   Pipeline negotiation failed — rejected by driver.")
 
 if not success:
-    print("\n😭 所有常规分辨率均遭拒绝。请向导师汇报，我们需要动用底层调试工具！")
+    print("\nAll standard resolutions were rejected. Check ISP library installation.")
 else:
-    print("\n✅ 胜利！请将成功的 pipeline 字符串复制到你的 MediaPipe 核心代码中！")
+    print("\nSuccess! Copy the working pipeline string into your MediaPipe core script.")

@@ -1,10 +1,10 @@
 import cv2
 import time
 
-print("🚀 导师终极版：强行挂载全志 ISP 硬件引擎，准备唤醒 IMX415...")
+print("Forcing Allwinner ISP hardware engine to wake up IMX415...")
 
-# 策略1：官方原生的 4K 模式 (带 en-awisp 和 en-largemode)
-# OpenCV 会读取 4K 画面，但为了不卡死 CPU，后续交给 MediaPipe 时我们会把它缩小
+# Strategy 1: native 4K mode with en-awisp and en-largemode flags
+# OpenCV reads 4K frames; we will downscale before passing to MediaPipe
 pipeline_4k = (
     "v4l2src device=/dev/video1 en-awisp=1 en-largemode=1 ! "
     "video/x-raw,format=NV12,width=3840,height=2160,framerate=24/1 ! "
@@ -12,7 +12,7 @@ pipeline_4k = (
     "appsink drop=true sync=false"
 )
 
-# 策略2：尝试硬件直出的 1080P 模式
+# Strategy 2: hardware-downscaled 1080P mode
 pipeline_1080p = (
     "v4l2src device=/dev/video1 en-awisp=1 ! "
     "video/x-raw,format=NV12,width=1920,height=1080,framerate=30/1 ! "
@@ -20,41 +20,40 @@ pipeline_1080p = (
     "appsink drop=true sync=false"
 )
 
-pipelines =[
-    ("【4K原生 ISP 模式】", pipeline_4k),
-    ("【1080P 缩放 ISP 模式】", pipeline_1080p)
+pipelines = [
+    ("[4K native ISP mode]", pipeline_4k),
+    ("[1080P scaled ISP mode]", pipeline_1080p)
 ]
 
 for name, pipeline in pipelines:
-    print(f"\n👉 正在尝试管道: {name}")
-    print(f"   [管道内容]: {pipeline}")
-    
+    print(f"\nTrying pipeline: {name}")
+    print(f"   [pipeline]: {pipeline}")
+
     cap = cv2.VideoCapture(pipeline, cv2.CAP_GSTREAMER)
-    
+
     if cap.isOpened():
-        print("   [+] 奇迹发生！成功跨越底层驱动限制，ISP 引擎已启动！")
-        print("   [+] 正在让摄像头预热测光 (等待2秒)...")
-        # 丢弃前 15 帧，让硬件 ISP 把曝光和白平衡调准
+        print("   [+] ISP engine started successfully!")
+        print("   [+] Warming up (waiting 2 s for AE/AWB to settle)...")
+        # Discard first 15 frames to let hardware ISP calibrate exposure and white balance
         for _ in range(15):
             cap.read()
             time.sleep(0.1)
-            
+
         ret, frame = cap.read()
         if ret:
             h, w = frame.shape[:2]
-            print(f"\n🎉 🥳 太牛了！出图成功！画面真实分辨率: {w}x{h}")
+            print(f"\nFrame captured! Actual resolution: {w}x{h}")
             cv2.imwrite("final_victory.jpg", frame)
-            print("💾 胜利的果实已保存为 final_victory.jpg ！")
+            print("Saved as final_victory.jpg")
             cap.release()
-            
-            print("\n🎓 导师批示：直接把你刚才成功的这个 pipeline 字符串，")
-            print("   贴到 ai_pet_core.py 里面替换掉 cv2.VideoCapture(1)，")
-            print("   你的桌宠大脑就彻底成型了！")
+
+            print("\nNext step: copy the successful pipeline string into ai_pet_core.py")
+            print("   and replace cv2.VideoCapture(1) with the GStreamer pipeline.")
             exit(0)
         else:
-            print("   ❌ 管道通了，但画面帧全黑。")
+            print("   Pipeline opened but frame is all black.")
         cap.release()
     else:
-        print("   ❌ 管道被拒绝。")
+        print("   Pipeline rejected.")
 
-print("\n😭 如果到这里还不行，请重启板子 (sudo reboot)，让刚装的 ISP 库生效，再运行一次！")
+print("\nIf nothing worked, reboot the board (sudo reboot) to activate the newly installed ISP library, then retry.")

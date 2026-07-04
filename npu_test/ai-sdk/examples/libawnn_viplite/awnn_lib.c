@@ -11,7 +11,7 @@
 
 /**
  * @brief version code
- * awnn_lib库。
+ * awnn_lib library.
  */
 #define AWNN_LIB_VERSION    "AWNN_LIB_1.0.2"
 

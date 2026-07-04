@@ -11,15 +11,15 @@ pipeline = (
 cap = cv2.VideoCapture(pipeline, cv2.CAP_GSTREAMER)
 
 if not cap.isOpened():
-    print("❌ 管道打开失败")
+    print("Failed to open pipeline")
 else:
-    print("✅ 管道打开成功，正在读取画面...")
+    print("Pipeline opened, reading frame...")
     for _ in range(5):
         cap.read()
     ret, frame = cap.read()
     if ret:
         cv2.imwrite("final_test.jpg", frame)
-        print(f"🎉 出图成功！分辨率: {frame.shape[1]}x{frame.shape[0]}")
+        print(f"Frame captured! Resolution: {frame.shape[1]}x{frame.shape[0]}")
     else:
-        print("❌ 读帧失败")
+        print("Failed to read frame")
     cap.release()
